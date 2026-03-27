@@ -1,9 +1,12 @@
 import yfinance as yf
 import pandas as pd
 import matplotlib.pyplot as plt
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from datetime import datetime
+import tkinter as tk
+from tkinter import ttk, scrolledtext, messagebox
 
-# Yahoo Finance Tool v1.1 — updated by Claude Code
+# Yahoo Finance Tool v1.2 — GUI added by Claude Code
 
 
 # --- Calculations ---
@@ -25,9 +28,8 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
 
 # --- Data Fetchers ---
 
-def get_stock_info(ticker: str):
+def fetch_stock_info(ticker: str) -> str:
     info = yf.Ticker(ticker).info
-    print(f"\n--- {ticker.upper()} Overview ---")
     fields = {
         "Name":        info.get("longName"),
         "Sector":      info.get("sector"),
@@ -40,169 +42,245 @@ def get_stock_info(ticker: str):
         "EPS":         info.get("trailingEps", "N/A"),
         "Dividend":    info.get("dividendYield", "N/A"),
         "Beta":        info.get("beta", "N/A"),
-        "Analyst":     info.get("recommendationKey", "N/A").upper(),
+        "Analyst":     str(info.get("recommendationKey", "N/A")).upper(),
     }
+    lines = [f"{ticker.upper()} — Overview\n{'='*40}"]
     for k, v in fields.items():
-        print(f"  {k:<14} {v}")
+        lines.append(f"  {k:<14} {v}")
+    return "\n".join(lines)
 
 
-def get_historical_data(ticker: str, period: str = "3mo") -> pd.DataFrame:
-    df = yf.Ticker(ticker).history(period=period)
-    print(f"\n--- {ticker.upper()} Last 10 Trading Days ---")
-    print(df[["Open", "High", "Low", "Close", "Volume"]].tail(10).round(2).to_string())
-    return df
-
-
-def get_earnings(ticker: str):
+def fetch_news(ticker: str, limit: int = 5) -> str:
     stock = yf.Ticker(ticker)
-    print(f"\n--- {ticker.upper()} Earnings ---")
-    try:
-        cal = stock.calendar
-        if cal is not None and not cal.empty:
-            print(cal.to_string())
-        else:
-            print("  No upcoming earnings data available.")
-    except Exception:
-        print("  Could not retrieve earnings data.")
-
-    print(f"\n  Recent EPS (quarterly):")
-    try:
-        hist = stock.quarterly_earnings
-        if hist is not None and not hist.empty:
-            print(hist.tail(4).to_string())
-        else:
-            print("  No quarterly earnings available.")
-    except Exception:
-        print("  Could not retrieve quarterly earnings.")
-
-
-def get_news(ticker: str, limit: int = 5):
-    stock = yf.Ticker(ticker)
-    print(f"\n--- {ticker.upper()} Recent News ---")
+    lines = [f"{ticker.upper()} — Recent News\n{'='*40}"]
     try:
         articles = stock.news[:limit]
         if not articles:
-            print("  No news available.")
-            return
+            return "No news available."
         for i, article in enumerate(articles, 1):
             title = article.get("title", "No title")
             source = article.get("publisher", "Unknown")
             ts = article.get("providerPublishTime", 0)
             date = datetime.fromtimestamp(ts).strftime("%Y-%m-%d") if ts else "N/A"
-            print(f"  {i}. [{date}] {title}  ({source})")
+            lines.append(f"{i}. [{date}] {title}\n   Source: {source}\n")
     except Exception as e:
-        print(f"  Could not retrieve news: {e}")
+        lines.append(f"Error: {e}")
+    return "\n".join(lines)
 
 
-# --- Charts ---
-
-def plot_price_and_rsi(ticker: str, df: pd.DataFrame):
-    df = add_indicators(df)
-
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(13, 7), sharex=True,
-                                    gridspec_kw={"height_ratios": [3, 1]})
-    fig.suptitle(f"{ticker.upper()} — Price & RSI", fontsize=14)
-
-    ax1.plot(df.index, df["Close"], label="Close", linewidth=1.5)
-    ax1.plot(df.index, df["MA_20"], label="MA 20", linestyle="--", linewidth=1)
-    ax1.plot(df.index, df["MA_50"], label="MA 50", linestyle="--", linewidth=1)
-    ax1.set_ylabel("Price (USD)")
-    ax1.legend(fontsize=8)
-
-    ax2.plot(df.index, df["RSI"], color="purple", linewidth=1)
-    ax2.axhline(70, color="red", linestyle="--", linewidth=0.8, label="Overbought (70)")
-    ax2.axhline(30, color="green", linestyle="--", linewidth=0.8, label="Oversold (30)")
-    ax2.set_ylabel("RSI")
-    ax2.set_ylim(0, 100)
-    ax2.legend(fontsize=8)
-
-    plt.tight_layout()
-    plt.show()
+def fetch_earnings(ticker: str) -> str:
+    stock = yf.Ticker(ticker)
+    lines = [f"{ticker.upper()} — Earnings\n{'='*40}"]
+    try:
+        cal = stock.calendar
+        if cal is not None and not cal.empty:
+            lines.append(cal.to_string())
+        else:
+            lines.append("No upcoming earnings data.")
+    except Exception:
+        lines.append("Could not retrieve earnings calendar.")
+    try:
+        hist = stock.quarterly_earnings
+        if hist is not None and not hist.empty:
+            lines.append("\nQuarterly EPS:\n" + hist.tail(4).to_string())
+        else:
+            lines.append("\nNo quarterly earnings available.")
+    except Exception:
+        lines.append("\nCould not retrieve quarterly earnings.")
+    return "\n".join(lines)
 
 
-def compare_tickers(tickers: list, period: str = "3mo"):
-    print(f"\n--- Comparing: {', '.join(t.upper() for t in tickers)} ---")
-    plt.figure(figsize=(12, 5))
-    for ticker in tickers:
-        df = yf.Ticker(ticker).history(period=period)
-        if df.empty:
-            print(f"  Warning: no data for {ticker}")
-            continue
-        normalised = (df["Close"] / df["Close"].iloc[0]) * 100
-        plt.plot(df.index, normalised, label=ticker.upper())
-    plt.title(f"Normalised Price Comparison ({period}) — base = 100")
-    plt.xlabel("Date")
-    plt.ylabel("Indexed Price")
-    plt.legend()
-    plt.tight_layout()
-    plt.show()
+# --- GUI ---
 
+class YahooFinanceApp:
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.root.title("Yahoo Finance Tool")
+        self.root.geometry("950x680")
+        self.root.resizable(True, True)
 
-# --- Export ---
+        self._build_top_bar()
+        self._build_tabs()
 
-def export_to_csv(ticker: str, df: pd.DataFrame):
-    df = add_indicators(df)
-    filename = f"{ticker.upper()}_{datetime.today().strftime('%Y-%m-%d')}.csv"
-    df.to_csv(filename)
-    print(f"\n  Exported to {filename}")
+    def _build_top_bar(self):
+        bar = tk.Frame(self.root, bg="#1a1a2e", pady=8)
+        bar.pack(fill="x")
 
+        tk.Label(bar, text="Yahoo Finance Tool", bg="#1a1a2e", fg="white",
+                 font=("Helvetica", 16, "bold")).pack(side="left", padx=16)
 
-# --- Menu ---
+        right = tk.Frame(bar, bg="#1a1a2e")
+        right.pack(side="right", padx=16)
 
-def menu():
-    print("\n=============================")
-    print("   Yahoo Finance Tool")
-    print("=============================")
-    print("  1. Stock overview")
-    print("  2. Price chart + RSI")
-    print("  3. Compare tickers")
-    print("  4. Earnings & EPS")
-    print("  5. Latest news")
-    print("  6. Export history to CSV")
-    print("  7. Portfolio tracker (new)")
-    print("  8. Exit")
-    print("-----------------------------")
-    return input("  Choose: ").strip()
+        tk.Label(right, text="Ticker:", bg="#1a1a2e", fg="white",
+                 font=("Helvetica", 11)).pack(side="left")
+        self.ticker_entry = tk.Entry(right, width=10, font=("Helvetica", 11))
+        self.ticker_entry.insert(0, "AAPL")
+        self.ticker_entry.pack(side="left", padx=(4, 8))
+
+        tk.Label(right, text="Period:", bg="#1a1a2e", fg="white",
+                 font=("Helvetica", 11)).pack(side="left")
+        self.period_var = tk.StringVar(value="3mo")
+        period_menu = ttk.Combobox(right, textvariable=self.period_var,
+                                   values=["1mo", "3mo", "6mo", "1y", "2y"],
+                                   width=5, state="readonly")
+        period_menu.pack(side="left", padx=(4, 12))
+
+        tk.Button(right, text="Load", bg="#e94560", fg="white",
+                  font=("Helvetica", 11, "bold"), relief="flat", padx=12,
+                  command=self.load_all).pack(side="left")
+
+    def _build_tabs(self):
+        self.notebook = ttk.Notebook(self.root)
+        self.notebook.pack(fill="both", expand=True, padx=10, pady=10)
+
+        self.tab_overview = self._text_tab("Overview")
+        self.tab_chart    = self._chart_tab()
+        self.tab_news     = self._text_tab("News")
+        self.tab_earnings = self._text_tab("Earnings")
+        self.tab_compare  = self._compare_tab()
+
+    def _text_tab(self, label: str) -> scrolledtext.ScrolledText:
+        frame = tk.Frame(self.notebook)
+        self.notebook.add(frame, text=label)
+        text = scrolledtext.ScrolledText(frame, font=("Courier", 11), wrap="word",
+                                          bg="#0f0f1a", fg="#e0e0e0",
+                                          insertbackground="white")
+        text.pack(fill="both", expand=True)
+        return text
+
+    def _chart_tab(self):
+        frame = tk.Frame(self.notebook, bg="#0f0f1a")
+        self.notebook.add(frame, text="Chart")
+        self.chart_frame = frame
+        return frame
+
+    def _compare_tab(self):
+        frame = tk.Frame(self.notebook)
+        self.notebook.add(frame, text="Compare")
+
+        top = tk.Frame(frame)
+        top.pack(fill="x", padx=10, pady=8)
+        tk.Label(top, text="Tickers (comma-separated):",
+                 font=("Helvetica", 11)).pack(side="left")
+        self.compare_entry = tk.Entry(top, width=30, font=("Helvetica", 11))
+        self.compare_entry.insert(0, "AAPL, MSFT, TSLA")
+        self.compare_entry.pack(side="left", padx=8)
+        tk.Button(top, text="Compare", bg="#e94560", fg="white",
+                  font=("Helvetica", 11, "bold"), relief="flat", padx=10,
+                  command=self.run_compare).pack(side="left")
+
+        self.compare_frame = tk.Frame(frame, bg="#0f0f1a")
+        self.compare_frame.pack(fill="both", expand=True)
+        return frame
+
+    # --- Actions ---
+
+    def load_all(self):
+        ticker = self.ticker_entry.get().strip().upper()
+        period = self.period_var.get()
+        if not ticker:
+            messagebox.showwarning("Input needed", "Please enter a ticker symbol.")
+            return
+        self._set_text(self.tab_overview, "Loading...")
+        self._set_text(self.tab_news, "Loading...")
+        self._set_text(self.tab_earnings, "Loading...")
+        self.root.update()
+
+        try:
+            self._set_text(self.tab_overview, fetch_stock_info(ticker))
+        except Exception as e:
+            self._set_text(self.tab_overview, f"Error: {e}")
+
+        try:
+            self._set_text(self.tab_news, fetch_news(ticker))
+        except Exception as e:
+            self._set_text(self.tab_news, f"Error: {e}")
+
+        try:
+            self._set_text(self.tab_earnings, fetch_earnings(ticker))
+        except Exception as e:
+            self._set_text(self.tab_earnings, f"Error: {e}")
+
+        try:
+            df = yf.Ticker(ticker).history(period=period)
+            df = add_indicators(df)
+            self._draw_chart(ticker, df)
+        except Exception as e:
+            self._set_text(self.tab_overview, f"Chart error: {e}")
+
+    def _draw_chart(self, ticker: str, df: pd.DataFrame):
+        for widget in self.chart_frame.winfo_children():
+            widget.destroy()
+
+        fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(11, 5.5), sharex=True,
+                                        gridspec_kw={"height_ratios": [3, 1]},
+                                        facecolor="#0f0f1a")
+        for ax in (ax1, ax2):
+            ax.set_facecolor("#0f0f1a")
+            ax.tick_params(colors="#aaaaaa")
+            for spine in ax.spines.values():
+                spine.set_edgecolor("#333355")
+
+        ax1.plot(df.index, df["Close"], color="#4fc3f7", linewidth=1.5, label="Close")
+        ax1.plot(df.index, df["MA_20"], color="#ffb74d", linestyle="--", linewidth=1, label="MA 20")
+        ax1.plot(df.index, df["MA_50"], color="#ce93d8", linestyle="--", linewidth=1, label="MA 50")
+        ax1.set_ylabel("Price (USD)", color="#aaaaaa")
+        ax1.legend(fontsize=8, facecolor="#1a1a2e", labelcolor="white")
+        ax1.set_title(f"{ticker} — Price & RSI", color="white", fontsize=12)
+
+        ax2.plot(df.index, df["RSI"], color="#b39ddb", linewidth=1)
+        ax2.axhline(70, color="#e57373", linestyle="--", linewidth=0.8)
+        ax2.axhline(30, color="#81c784", linestyle="--", linewidth=0.8)
+        ax2.set_ylabel("RSI", color="#aaaaaa")
+        ax2.set_ylim(0, 100)
+
+        fig.tight_layout()
+        canvas = FigureCanvasTkAgg(fig, master=self.chart_frame)
+        canvas.draw()
+        canvas.get_tk_widget().pack(fill="both", expand=True)
+        plt.close(fig)
+
+    def run_compare(self):
+        raw = self.compare_entry.get()
+        tickers = [t.strip().upper() for t in raw.split(",") if t.strip()]
+        period = self.period_var.get()
+
+        for widget in self.compare_frame.winfo_children():
+            widget.destroy()
+
+        fig, ax = plt.subplots(figsize=(11, 5), facecolor="#0f0f1a")
+        ax.set_facecolor("#0f0f1a")
+        ax.tick_params(colors="#aaaaaa")
+        for spine in ax.spines.values():
+            spine.set_edgecolor("#333355")
+
+        for ticker in tickers:
+            df = yf.Ticker(ticker).history(period=period)
+            if not df.empty:
+                norm = (df["Close"] / df["Close"].iloc[0]) * 100
+                ax.plot(df.index, norm, label=ticker, linewidth=1.5)
+
+        ax.set_title(f"Normalised Comparison ({period}) — base = 100",
+                     color="white", fontsize=12)
+        ax.set_ylabel("Indexed Price", color="#aaaaaa")
+        ax.legend(fontsize=9, facecolor="#1a1a2e", labelcolor="white")
+        fig.tight_layout()
+
+        canvas = FigureCanvasTkAgg(fig, master=self.compare_frame)
+        canvas.draw()
+        canvas.get_tk_widget().pack(fill="both", expand=True)
+        plt.close(fig)
+
+    @staticmethod
+    def _set_text(widget: scrolledtext.ScrolledText, text: str):
+        widget.config(state="normal")
+        widget.delete("1.0", "end")
+        widget.insert("end", text)
+        widget.config(state="disabled")
 
 
 if __name__ == "__main__":
-    while True:
-        choice = menu()
-
-        if choice == "1":
-            ticker = input("  Ticker: ").strip()
-            get_stock_info(ticker)
-
-        elif choice == "2":
-            ticker = input("  Ticker: ").strip()
-            period = input("  Period (1mo/3mo/6mo/1y) [default 3mo]: ").strip() or "3mo"
-            df = get_historical_data(ticker, period)
-            plot_price_and_rsi(ticker, df)
-
-        elif choice == "3":
-            raw = input("  Tickers (comma-separated, e.g. AAPL,MSFT,TSLA): ")
-            tickers = [t.strip() for t in raw.split(",")]
-            period = input("  Period [default 3mo]: ").strip() or "3mo"
-            compare_tickers(tickers, period)
-
-        elif choice == "4":
-            ticker = input("  Ticker: ").strip()
-            get_earnings(ticker)
-
-        elif choice == "5":
-            ticker = input("  Ticker: ").strip()
-            limit = input("  How many articles? [default 5]: ").strip()
-            get_news(ticker, int(limit) if limit.isdigit() else 5)
-
-        elif choice == "6":
-            ticker = input("  Ticker: ").strip()
-            period = input("  Period [default 3mo]: ").strip() or "3mo"
-            df = get_historical_data(ticker, period)
-            export_to_csv(ticker, df)
-
-        elif choice == "7":
-            print("\n  Bye.")
-            break
-
-        else:
-            print("  Invalid option.")
+    root = tk.Tk()
+    app = YahooFinanceApp(root)
+    root.mainloop()
